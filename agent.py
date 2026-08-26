@@ -6,10 +6,9 @@ SpecFlow — Multi-agent LangGraph implementation
 """
 
 import json
-from typing import TypedDict, Optional, Dict, Any
+from typing import TypedDict, Optional
 from langgraph.graph import StateGraph, START, END
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.language_models.chat_models import BaseChatModel
 
 # ── Prompts ────────────────────────────────────────────────────────────────────
 
@@ -159,55 +158,24 @@ Be decisive. Every message belongs to exactly one lane."""
 
 # ── LLM factory ────────────────────────────────────────────────────────────────
 
-def get_llm_gemini(api_key: str) -> tuple[BaseChatModel, str]:
-    """Get Google Gemini LLM - FREE alternative to OpenAI"""
-    try:
-        from langchain_google_genai import ChatGoogleGenerativeAI
-        from langchain_core.utils import secret_from_env
-        
-        return ChatGoogleGenerativeAI(
-            model="gemini-1.5-flash",  # Free tier model
-            api_key=api_key,  # type: ignore - LangChain accepts string
-            temperature=0,
-            convert_system_message_to_human=True  # Gemini requires this
-        ), "Google / Gemini 1.5 Flash"
-    except ImportError:
-        raise ImportError("Please install: pip install langchain-google-genai")
-
-
-def get_llm(api_key: str) -> tuple[BaseChatModel, str]:
+def get_llm(api_key: str):
     """Auto-detect provider from key prefix."""
     if api_key.startswith("sk-"):
         from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model="gpt-4o", api_key=api_key, temperature=0), "OpenAI / GPT-4o"  # type: ignore
+        return ChatOpenAI(model="gpt-4o", api_key=api_key, temperature=0), "OpenAI / GPT-4o"
     elif api_key.startswith("gsk_"):
         from langchain_openai import ChatOpenAI
         return ChatOpenAI(
             model="llama-3.3-70b-versatile",
-            api_key=api_key,  # type: ignore
+            api_key=api_key,
             base_url="https://api.groq.com/openai/v1",
             temperature=0,
         ), "Groq / Llama-3.3-70b"
-    elif api_key.startswith("AIza"):  # Gemini keys start with AIza
-        return get_llm_gemini(api_key)
     else:
         raise ValueError(
             f"Unrecognised API key (starts with '{api_key[:6]}...'). "
-            "Use an OpenAI key (sk-...), Groq key (gsk_...), or Gemini key (AIza...)."
+            "Use an OpenAI key (sk-...) or Groq key (gsk_...)."
         )
-
-
-# ── Helper to extract content from response ────────────────────────────────────
-
-def extract_content(response: Any) -> str:
-    """Extract string content from LLM response, handling different response types."""
-    if hasattr(response, 'content'):
-        content = response.content
-        if isinstance(content, list):
-            # Handle list of content parts
-            return ' '.join(str(part) for part in content if part)
-        return str(content)
-    return str(response)
 
 
 # ── Agent 1 — Issue Interpreter ────────────────────────────────────────────────
@@ -224,22 +192,11 @@ def make_interpreter_node(api_key: str, context_str: str = ""):
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=f"Raw feedback:\n{state['raw_feedback']}"),
             ])
-            content = extract_content(response)
             debug.append("✅ Issue card generated successfully")
-            return {
-                **state, 
-                "issue_card": content, 
-                "error": None, 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "issue_card": response.content, "error": None, "debug": "\n".join(debug)}
         except Exception as e:
             debug.append(f"❌ Error: {e}")
-            return {
-                **state, 
-                "issue_card": None, 
-                "error": str(e), 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "issue_card": None, "error": str(e), "debug": "\n".join(debug)}
     return interpret
 
 
@@ -265,22 +222,11 @@ def make_architect_node(api_key: str, context_str: str = ""):
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=f"Approved issue card:\n\n{state['issue_card']}"),
             ])
-            content = extract_content(response)
             debug.append("✅ Implementation plan generated successfully")
-            return {
-                **state, 
-                "tech_plan": content, 
-                "error": None, 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "tech_plan": response.content, "error": None, "debug": "\n".join(debug)}
         except Exception as e:
             debug.append(f"❌ Error: {e}")
-            return {
-                **state, 
-                "tech_plan": None, 
-                "error": str(e), 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "tech_plan": None, "error": str(e), "debug": "\n".join(debug)}
     return architect
 
 
@@ -305,7 +251,7 @@ def make_classifier_node(api_key: str, context_str: str = ""):
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=f"Message to classify:\n{state['raw_feedback']}"),
             ])
-            raw = extract_content(response).strip()
+            raw = response.content.strip()
             # Strip markdown fences if present
             if raw.startswith("```"):
                 raw = raw.split("```")[1]
@@ -317,27 +263,14 @@ def make_classifier_node(api_key: str, context_str: str = ""):
             summary  = data.get("summary", "")
             priority = data.get("priority", "medium")
             debug.append(f"✅ Classified as [{lane}] | priority={priority}")
-            return {
-                **state, 
-                "lane": lane, 
-                "title": title, 
-                "summary": summary,
-                "priority": priority, 
-                "error": None, 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "lane": lane, "title": title, "summary": summary,
+                    "priority": priority, "error": None, "debug": "\n".join(debug)}
         except Exception as e:
             debug.append(f"❌ Error: {e}")
             # Fallback defaults
-            return {
-                **state, 
-                "lane": "idea", 
-                "title": state["raw_feedback"][:60],
-                "summary": "", 
-                "priority": "medium", 
-                "error": str(e),
-                "debug": "\n".join(debug)
-            }
+            return {**state, "lane": "idea", "title": state["raw_feedback"][:60],
+                    "summary": "", "priority": "medium", "error": str(e),
+                    "debug": "\n".join(debug)}
     return classify
 
 
@@ -450,52 +383,38 @@ def _make_lane_node(api_key: str, prompt: str, agent_label: str, context_str: st
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=f"Raw message:\n{state['raw_feedback']}"),
             ])
-            content = extract_content(response)
             debug.append("✅ Done")
-            return {
-                **state, 
-                "output": content, 
-                "error": None, 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "output": response.content, "error": None, "debug": "\n".join(debug)}
         except Exception as e:
             debug.append(f"❌ {e}")
-            return {
-                **state, 
-                "output": None, 
-                "error": str(e), 
-                "debug": "\n".join(debug)
-            }
+            return {**state, "output": None, "error": str(e), "debug": "\n".join(debug)}
     return process
 
 
 def build_feature_graph(api_key: str, context_str: str = ""):
     b = StateGraph(LaneProcessState)
     b.add_node("process", _make_lane_node(api_key, FEATURE_ANALYST_PROMPT, "Agent 3 — Feature Analyst", context_str))
-    b.add_edge(START, "process")
-    b.add_edge("process", END)
+    b.add_edge(START, "process"); b.add_edge("process", END)
     return b.compile()
 
 
 def build_idea_graph(api_key: str, context_str: str = ""):
     b = StateGraph(LaneProcessState)
     b.add_node("process", _make_lane_node(api_key, IDEA_SUMMARIZER_PROMPT, "Agent 4 — Idea Summarizer", context_str))
-    b.add_edge(START, "process")
-    b.add_edge("process", END)
+    b.add_edge(START, "process"); b.add_edge("process", END)
     return b.compile()
 
 
 def build_marketing_graph(api_key: str, context_str: str = ""):
     b = StateGraph(LaneProcessState)
     b.add_node("process", _make_lane_node(api_key, MARKETING_EXTRACTOR_PROMPT, "Agent 5 — Marketing Extractor", context_str))
-    b.add_edge(START, "process")
-    b.add_edge("process", END)
+    b.add_edge(START, "process"); b.add_edge("process", END)
     return b.compile()
 
 
 # ── Relevance filter ──────────────────────────────────────────────────────────
 
-def check_relevance(raw_feedback: str, api_key: str, context_str: str) -> Dict[str, Any]:
+def check_relevance(raw_feedback: str, api_key: str, context_str: str) -> dict:
     """
     Uses the product context to decide if a message is relevant to the product.
     Returns: {"relevant": bool, "reason": str}
@@ -536,7 +455,7 @@ or
             SystemMessage(content=system_prompt),
             HumanMessage(content=f"Message to evaluate:\n{raw_feedback[:800]}"),
         ])
-        text = extract_content(response).strip()
+        text = response.content.strip()
         # Extract JSON from response
         import re as _re
         json_match = _re.search(r'\{.*?\}', text, _re.DOTALL)
@@ -554,7 +473,7 @@ or
 
 # ── Unified auto-process dispatcher ───────────────────────────────────────────
 
-def auto_process(raw_feedback: str, api_key: str, context_str: str = "") -> Dict[str, Any]:
+def auto_process(raw_feedback: str, api_key: str, context_str: str = "") -> dict:
     """
     Full auto-intake pipeline:
       1. Classify → lane, title, priority, summary
@@ -568,28 +487,16 @@ def auto_process(raw_feedback: str, api_key: str, context_str: str = "") -> Dict
     # Step 1 — Classify
     clf = build_classifier_graph(api_key, context_str)
     cls_result = clf.invoke({
-        "raw_feedback": raw_feedback, 
-        "lane": None, 
-        "title": None,
-        "summary": None, 
-        "priority": None, 
-        "error": None, 
-        "debug": None,
+        "raw_feedback": raw_feedback, "lane": None, "title": None,
+        "summary": None, "priority": None, "error": None, "debug": None,
     })
     lane     = cls_result["lane"]
     title    = cls_result["title"]
     priority = cls_result["priority"]
     summary  = cls_result["summary"]
 
-    base: Dict[str, Any] = {
-        "lane": lane, 
-        "title": title, 
-        "priority": priority,
-        "summary": summary, 
-        "output": None, 
-        "needs_review": False, 
-        "error": None
-    }
+    base = {"lane": lane, "title": title, "priority": priority,
+            "summary": summary, "output": None, "needs_review": False, "error": None}
 
     # Step 2 — Lane-specific agent
     try:
@@ -603,20 +510,17 @@ def auto_process(raw_feedback: str, api_key: str, context_str: str = "") -> Dict
         elif lane == "feature":
             g = build_feature_graph(api_key, context_str)
             r = g.invoke({"raw_feedback": raw_feedback, "lane": lane, "output": None, "error": None, "debug": None})
-            base["output"] = r.get("output")
-            base["error"] = r.get("error")
+            base["output"] = r.get("output"); base["error"] = r.get("error")
 
         elif lane == "idea":
             g = build_idea_graph(api_key, context_str)
             r = g.invoke({"raw_feedback": raw_feedback, "lane": lane, "output": None, "error": None, "debug": None})
-            base["output"] = r.get("output")
-            base["error"] = r.get("error")
+            base["output"] = r.get("output"); base["error"] = r.get("error")
 
         elif lane == "marketing":
             g = build_marketing_graph(api_key, context_str)
             r = g.invoke({"raw_feedback": raw_feedback, "lane": lane, "output": None, "error": None, "debug": None})
-            base["output"] = r.get("output")
-            base["error"] = r.get("error")
+            base["output"] = r.get("output"); base["error"] = r.get("error")
 
     except Exception as e:
         base["error"] = str(e)
