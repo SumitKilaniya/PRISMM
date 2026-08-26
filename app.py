@@ -5,8 +5,6 @@ Sidebar navigation · Clean dark UI · Same agents/logic
 
 import streamlit as st
 import time
-import os
-from dotenv import load_dotenv
 from queue_store import (
     add_message, get_messages, set_status, board_counts,
     get_items, get_item, update_item, delete_item,
@@ -21,17 +19,9 @@ from agent import (
 import discord_bot
 import slack_bot
 
-# ── Load environment variables ─────────────────────────────────────────────────
-load_dotenv()
-
-# Get API key from environment variable (with fallback to Streamlit config)
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="Prism",
+    page_title="GLANCE AI",
     page_icon="◆",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -415,25 +405,6 @@ ss("wf_issue_card", None); ss("wf_tech_plan", None)
 ss("detail_id", None)
 
 
-# ── Helper to get active API key ─────────────────────────────────────────────
-def get_active_api_key() -> str:
-    """Get API key from environment or Streamlit config with priority: Gemini > OpenAI > Groq"""
-    # First check environment variables
-    if GEMINI_API_KEY:
-        return GEMINI_API_KEY
-    elif OPENAI_API_KEY:
-        return OPENAI_API_KEY
-    elif GROQ_API_KEY:
-        return GROQ_API_KEY
-    
-    # Fallback to Streamlit config (for backward compatibility)
-    cfg_key = get_cfg("ai_api_key", "")
-    if cfg_key:
-        return cfg_key
-    
-    return ""
-
-
 # ── Boot bots ─────────────────────────────────────────────────────────────────
 def maybe_start_bots():
     dt = get_cfg("discord_token")
@@ -472,39 +443,20 @@ with st.sidebar:
     # Brand
     st.markdown("""
     <div class="brand">
-      <div class="brand-mark">P</div>
-      <span class="brand-name">Prism</span>
+      <div class="brand-mark">G</div>
+      <span class="brand-name">GLANCE AI</span>
     </div>
     """, unsafe_allow_html=True)
 
-    # API Key indicator (read-only, shows which provider is active)
-    active_key = get_active_api_key()
-    if active_key:
-        if active_key.startswith("AIza"):
-            provider = "🤖 Gemini"
-        elif active_key.startswith("sk-"):
-            provider = "🤖 OpenAI"
-        elif active_key.startswith("gsk_"):
-            provider = "🤖 Groq"
-        else:
-            provider = "🤖 Custom"
-        st.info(f"{provider} active", icon="✅")
-    else:
-        st.warning("⚠️ No API key configured", icon="⚠️")
-    
-    # Optional: Manual API key override (still supported for backward compatibility)
-    with st.expander("Manual API Key (optional override)"):
-        manual_key = st.text_input(
-            "API KEY",
-            type="password",
-            placeholder="sk-... / gsk_... / AIza...",
-            value="",
-            key="manual_api_key",
-        )
-        if manual_key:
-            set_cfg("ai_api_key", manual_key)
-            st.success("Manual key saved (overrides .env)")
-            st.rerun()
+    # API Key input
+    api_key = st.text_input(
+        "API KEY",
+        type="password",
+        placeholder="sk-... or gsk_...",
+        value=get_cfg("ai_api_key", ""),
+    )
+    if api_key:
+        set_cfg("ai_api_key", api_key)
 
     st.markdown("<hr/>", unsafe_allow_html=True)
 
@@ -631,9 +583,8 @@ if nav == "Signals":
                 filter_mode = False
 
         if analyze_all_clicked:
-            api_key = get_active_api_key()
             if not api_key:
-                st.error("No API key configured. Add a key in the sidebar or .env file.")
+                st.error("Add API key in the sidebar first.")
             else:
                 ctx = build_context_str()
                 total    = len(pending)
@@ -966,9 +917,8 @@ if nav == "Signals":
             a1, a2, _ = st.columns([3, 2, 8])
             with a1:
                 if st.button("Analyze Signal", key=f"ap_{msg['id']}", use_container_width=True, type="primary"):
-                    api_key = get_active_api_key()
                     if not api_key:
-                        st.error("No API key configured. Add a key in the sidebar or .env file.")
+                        st.error("Add API key in the sidebar first.")
                     else:
                         with st.spinner("Classifying & processing…"):
                             try:
@@ -1251,26 +1201,24 @@ elif nav == "Issue Builder":
                 rv = st.session_state.get("wf_raw_input", "").strip()
                 if not rv:
                     st.warning("Paste some feedback first.")
+                elif not api_key:
+                    st.error("Add API key in the sidebar.")
                 else:
-                    api_key = get_active_api_key()
-                    if not api_key:
-                        st.error("No API key configured. Add a key in the sidebar or .env file.")
-                    else:
-                        with st.spinner("Interpreting…"):
-                            try:
-                                g = build_interpreter_graph(api_key, build_context_str())
-                                r = g.invoke({"raw_feedback":rv,"issue_card":None,"error":None,"debug":None})
-                                if r["error"]:
-                                    st.error(r["error"])
-                                else:
-                                    st.session_state.wf_raw = rv
-                                    st.session_state.wf_issue_card = r["issue_card"]
-                                    if st.session_state.wf_msg_id:
-                                        save_issue_card(st.session_state.wf_msg_id, r["issue_card"])
-                                    st.session_state.wf_step = 2
-                                    st.rerun()
-                            except Exception as e:
-                                st.error(f"{e}")
+                    with st.spinner("Interpreting…"):
+                        try:
+                            g = build_interpreter_graph(api_key, build_context_str())
+                            r = g.invoke({"raw_feedback":rv,"issue_card":None,"error":None,"debug":None})
+                            if r["error"]:
+                                st.error(r["error"])
+                            else:
+                                st.session_state.wf_raw = rv
+                                st.session_state.wf_issue_card = r["issue_card"]
+                                if st.session_state.wf_msg_id:
+                                    save_issue_card(st.session_state.wf_msg_id, r["issue_card"])
+                                st.session_state.wf_step = 2
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"{e}")
 
         with col2:
             st.markdown("#### Pipeline Agents")
@@ -1306,27 +1254,25 @@ elif nav == "Issue Builder":
                 card = st.session_state.get("wf_card_edit","").strip()
                 if not card:
                     st.warning("Card is empty.")
+                elif not api_key:
+                    st.error("Add API key in the sidebar.")
                 else:
-                    api_key = get_active_api_key()
-                    if not api_key:
-                        st.error("No API key configured. Add a key in the sidebar or .env file.")
-                    else:
-                        st.session_state.wf_issue_card = card
-                        with st.spinner("Building implementation plan…"):
-                            try:
-                                g = build_architect_graph(api_key, build_context_str())
-                                r = g.invoke({"issue_card":card,"tech_plan":None,"error":None,"debug":None})
-                                if r["error"]:
-                                    st.error(r["error"])
-                                else:
-                                    st.session_state.wf_tech_plan = r["tech_plan"]
-                                    mid = st.session_state.wf_msg_id
-                                    if mid:
-                                        save_tech_plan(mid, r["tech_plan"])
-                                    st.session_state.wf_step = 3
-                                    st.rerun()
-                            except Exception as e:
-                                st.error(f"{e}")
+                    st.session_state.wf_issue_card = card
+                    with st.spinner("Building implementation plan…"):
+                        try:
+                            g = build_architect_graph(api_key, build_context_str())
+                            r = g.invoke({"issue_card":card,"tech_plan":None,"error":None,"debug":None})
+                            if r["error"]:
+                                st.error(r["error"])
+                            else:
+                                st.session_state.wf_tech_plan = r["tech_plan"]
+                                mid = st.session_state.wf_msg_id
+                                if mid:
+                                    save_tech_plan(mid, r["tech_plan"])
+                                st.session_state.wf_step = 3
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"{e}")
 
         with col2:
             st.markdown("#### Preview")
