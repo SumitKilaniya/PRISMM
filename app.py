@@ -1484,3 +1484,5 @@ elif nav == "Settings":
             cx.execute("DELETE FROM messages WHERE status='dismissed'")
         st.success("Cleared.")
         st.rerun()
+
+
